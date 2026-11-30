@@ -69,12 +69,14 @@ class GazetteerNER:
         self.max_len = 0
 
     # ------------------------------------------------------------------ fit
-    def fit(self, docs: list[Document]) -> "GazetteerNER":
+    def fit(self, docs: list[Document], allowed_labels: set[str] | None = None) -> "GazetteerNER":
         labels: dict[tuple[str, ...], Counter] = defaultdict(Counter)
         # Iteramos sobre cada documento anotado y contamos el número de veces que aparece
         # cada tupla de tokens asociada a una etiqueta. 
         for doc in docs:
             for a in doc.annotations:
+                if allowed_labels is not None and a.label not in allowed_labels:
+                    continue
                 key = surface_key(a.text)
                 if key:
                     labels[key][a.label] += 1

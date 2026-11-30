@@ -43,6 +43,10 @@ def test_entidad_sin_codigo_no_se_pierde(pipe):
     assert e["normalization_status"] == "not_found" and e["coding"]["code"] is None
 
 
+def test_etiqueta_no_normalizable_se_excluye(pipe):
+    assert pipe.process("Exposición a resina industrial.")["entities"] == []
+
+
 def test_orden_por_inicio(pipe):
     starts = [e["start"] for e in pipe.process(CASOS_VALIDOS["varias_entidades"])["entities"]]
     assert starts == sorted(starts) and len(starts) == 3

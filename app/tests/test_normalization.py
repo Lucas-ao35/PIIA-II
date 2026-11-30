@@ -36,7 +36,19 @@ def test_documento_sin_entidades(pipe):
 
 
 def test_entrada_con_varias_categorias(pipe):
-    # PSA (PROTEINAS) se detecta pero no se emite: fuera de las categorías del esquema 1.0
+    # PSA se emite como protein, sin pasar por la normalización farmacológica.
     doc = pipe.process("Omeprazol y PSA elevado.")
-    assert [e["text"] for e in doc["entities"]] == ["Omeprazol"]
+    assert [e["text"] for e in doc["entities"]] == ["Omeprazol", "PSA"]
+    protein = doc["entities"][1]
+    assert protein["type"] == "protein"
+    assert protein["normalization_status"] == "not_applicable"
+    assert protein["coding"] == {"system": None, "code": None, "display": None}
     assert {m.label for m in pipe.extract("Omeprazol y PSA elevado.")} == {"NORMALIZABLES", "PROTEINAS"}
+
+
+def test_protein_non_se_normaliza(pipe):
+    mentions = pipe.extract("PSA elevado.")
+    [result] = pipe.normalize(mentions)
+    assert result.status == "not_applicable" and result.coding() == {
+        "system": None, "code": None, "display": None,
+    }

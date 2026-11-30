@@ -13,9 +13,9 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from cu03.corpus import find_data_dir, load_split
+from cu03.corpus import LABEL_TO_TYPE, find_data_dir, load_split
 from cu03.ner import Mention
-from cu03.normalization import NormalizationResult
+from cu03.normalization import NOT_APPLICABLE, NormalizationResult
 from cu03.pipeline import Pipeline
 
 # -----------------------------------------------------------------------------
@@ -120,6 +120,9 @@ st.markdown(
 # Funciones de carga y parseo de datos (con caché)
 # -----------------------------------------------------------------------------
 def _ann_to_dict(a):
+    if LABEL_TO_TYPE.get(a.label) == "protein":
+        return {"id": a.id, "label": a.label, "start": a.start, "end": a.end,
+                "text": a.text, "code": None, "norm_status": NOT_APPLICABLE}
     return {"id": a.id, "label": a.label, "start": a.start, "end": a.end, "text": a.text,
             "code": a.code, "norm_status": "matched" if a.code else "not_found"}
 
@@ -147,7 +150,7 @@ def load_dataset(data_dir_str: str):
         except FileNotFoundError:
             continue
         for d in split_docs:
-            ents = [_ann_to_dict(a) for a in d.annotations]
+            ents = [_ann_to_dict(a) for a in d.annotations if LABEL_TO_TYPE.get(a.label) is not None]
             stats["by_split"][split_name] += 1
             stats["entities_per_doc"].append(len(ents))
             stats["repaired"].extend(f"{d.id} {r}" for r in d.repaired)
@@ -186,7 +189,9 @@ def canonical_json(pipe: Pipeline, text: str, entities: list, doc_id) -> dict:
     """Construye y valida el JSON canónico (specs/generacion-json.md) para gold o predicción."""
     mentions = [Mention(e["text"], e["label"], e["start"], e["end"], e.get("confidence")) for e in entities]
     results = [
-        NormalizationResult("matched", "SNOMED_CT", e["code"], pipe.normalizer.display.get(e["code"], e["text"]))
+        NormalizationResult(NOT_APPLICABLE)
+        if pipe.label_to_type.get(e["label"]) == "protein"
+        else NormalizationResult("matched", "SNOMED_CT", e["code"], pipe.normalizer.display.get(e["code"], e["text"]))
         if e["norm_status"] == "matched" and e["code"] else NormalizationResult(e["norm_status"])
         for e in entities
     ]
@@ -373,18 +378,12 @@ with st.sidebar:
     st.markdown("##### Categorías a resaltar")
     highlight_normalizables = st.checkbox("Fármacos (NORMALIZABLES)", value=True)
     highlight_proteinas = st.checkbox("Proteínas y Genes (PROTEINAS)", value=True)
-    highlight_unclear = st.checkbox("Dudosos (UNCLEAR)", value=True)
-    highlight_no_normalizables = st.checkbox("No Normalizables", value=True)
 
     active_labels = set()
     if highlight_normalizables:
         active_labels.add("NORMALIZABLES")
     if highlight_proteinas:
         active_labels.add("PROTEINAS")
-    if highlight_unclear:
-        active_labels.add("UNCLEAR")
-    if highlight_no_normalizables:
-        active_labels.add("NO_NORMALIZABLES")
 
 
 # -----------------------------------------------------------------------------
@@ -443,9 +442,7 @@ with tab_viewer:
         """
         <div style="display:flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.8rem; font-size: 0.82rem;">
             <span>🟢 <strong style="color:#10b981">NORMALIZABLES</strong> (Fármacos mapeables)</span>
-            <span>🔵 <strong style="color:#0ea5e9">PROTEINAS</strong> (Genes, receptores)</span>
-            <span>🟣 <strong style="color:#a855f7">UNCLEAR</strong> (Dudosos)</span>
-            <span>🟡 <strong style="color:#f59e0b">NO_NORMALIZABLES</strong> (Sustancias generales)</span>
+            <span>🔵 <strong style="color:#0ea5e9">PROTEINAS</strong> (sin normalización)</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -533,8 +530,8 @@ with tab_viewer:
     st.markdown("---")
     with st.expander("⚙️ Ver Contrato JSON Canónico (specs/generacion-json.md)", expanded=False):
         canonical = canonical_json(pipe, current_doc["raw_text"], shown_entities, current_doc["id"])
-        st.caption("Validado contra el esquema 1.0. PROTEINAS y UNCLEAR no se emiten: no pertenecen a las "
-                   "categorías del esquema (ver mapeo en cu03/corpus.py). `display` es la forma más frecuente "
+        st.caption("Validado contra el esquema 1.1. Las proteínas se emiten como `protein` con estado "
+                   "`not_applicable`; `UNCLEAR` se excluye (ver mapeo en cu03/corpus.py). `display` es la forma más frecuente "
                    "en el corpus, no la descripción SNOMED CT.")
         json_str = json.dumps(canonical, indent=2, ensure_ascii=False)
         st.code(json_str, language="json")

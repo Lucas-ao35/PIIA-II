@@ -62,10 +62,16 @@ def main() -> int:
     jp, mp = write_report(report, args.out)
 
     # Resumen en pantalla con las métricas clave
-    nat, proj, norm = (report["extraction_native_labels"]["micro"],
-                       report["extraction_project_types"]["micro"], report["normalization"])
+    nat = report["extraction_native_labels"]["micro"]
+    project = report["extraction_project_types"]
+    norm = report["normalization"]
     print(f"[{args.split}] NER nativo  F1={nat['f1']:.3f}  P={nat['precision']:.3f}  R={nat['recall']:.3f}")
-    print(f"[{args.split}] NER 'drug'  F1={proj['f1']:.3f}  P={proj['precision']:.3f}  R={proj['recall']:.3f}")
+    for category, metrics in project["per_label"].items():
+        print(f"[{args.split}] NER '{category}'  F1={metrics['f1']:.3f}  "
+              f"P={metrics['precision']:.3f}  R={metrics['recall']:.3f}")
+    micro = project["micro"]
+    print(f"[{args.split}] NER categorías del proyecto  F1={micro['f1']:.3f}  "
+          f"P={micro['precision']:.3f}  R={micro['recall']:.3f}")
     g = norm["on_gold_mentions"]
     print(f"[{args.split}] Normalización aislada  exactitud={g['accuracy_top1']:.3f}  cobertura={g['coverage']:.3f}")
     print(f"[{args.split}] Normalización cascada  exactitud={norm['accuracy_top1']:.3f}  cobertura={norm['coverage']:.3f}")

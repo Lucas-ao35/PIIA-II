@@ -31,13 +31,12 @@ SPLITS = {
     "test": Path("test-set_1.1") / "test" / "subtrack1",
 }
 
-# Mapeo documentado de etiquetas PharmaCoNER -> categorías del proyecto
-# (`type` en specs/generacion-json.md). `None` = fuera de las categorías del
-# esquema 1.0: se evalúan con etiqueta nativa pero no se emiten en el JSON.
+# Mapeo de etiquetas PharmaCoNER a las categorías que emite el pipeline.
+# `None` = fuera del flujo principal, aunque la etiqueta nativa se evalúa.
 LABEL_TO_TYPE: dict[str, str | None] = {
     "NORMALIZABLES": "drug",
-    "NO_NORMALIZABLES": "drug",
-    "PROTEINAS": None,
+    "NO_NORMALIZABLES": None,
+    "PROTEINAS": "protein",
     "UNCLEAR": None,
 }
 

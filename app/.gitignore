@@ -11,3 +11,5 @@ __pycache__/
 # Evitamos los archivos de salida, .json dentro de app/ y la carpeta de informes generados localmente
 *.json
 reports/
+!schemas/documento-1.0.schema.json
+!schemas/documento-1.1.schema.json

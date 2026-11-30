@@ -72,7 +72,10 @@ def _deps() -> dict:
 
 
 def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
-             train_splits: list[str]) -> dict:
+             train_splits: list[str],
+             label_to_type: dict[str, str | None] | None = None,
+             corpus_name: str = CORPUS_NAME,
+             corpus_version: str = CORPUS_VERSION) -> dict:
     """
     Evaluación sobre una lista de documentos y mide 4 aspectos:
     - Extracción NER: nativa, manteniendo las etiquetas originales de PharmaCoNER
@@ -86,6 +89,7 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
     15 FN más frecuentes en términos de texto. Registra las limitaciones conocidas del pipeline y del corpus.
 
     """
+    type_mapping = LABEL_TO_TYPE if label_to_type is None else label_to_type
     gold_native, pred_native = set(), set()
     gold_type, pred_type = set(), set()
     gold_codes: dict[tuple, str] = {}
@@ -96,15 +100,16 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
     pred_text: dict[tuple, str] = {}
     repaired = sum(len(d.repaired) for d in docs)
     dropped = sum(len(d.dropped) for d in docs)
-    empty_docs = sum(1 for d in docs if not d.annotations)
+    empty_docs = sum(1 for d in docs if not any(type_mapping.get(a.label) is not None for a in d.annotations))
 
     for d in docs:
         for a in d.annotations:
+            t = type_mapping.get(a.label)
+            if t is None:
+                continue
             gold_native.add((d.id, a.start, a.end, a.label))
-            t = LABEL_TO_TYPE.get(a.label)
-            if t:
-                gold_type.add((d.id, a.start, a.end, t))
-            if a.code:
+            gold_type.add((d.id, a.start, a.end, t))
+            if a.code and t != "protein":
                 gold_codes[(d.id, a.start, a.end, a.label)] = a.code
 
         mentions = pipeline.extract(d.text)
@@ -113,7 +118,7 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
             key = (d.id, m.start, m.end, m.label)
             pred_native.add(key)
             pred_text[key] = m.text
-            t = LABEL_TO_TYPE.get(m.label)
+            t = type_mapping.get(m.label)
             if t:
                 pred_type.add((d.id, m.start, m.end, t))
             if key in gold_codes:  # mención bien extraída con referencia de oro
@@ -134,7 +139,7 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
     iso_counts, iso_correct = Counter(), 0
     for d in docs:
         for a in d.annotations:
-            if a.code:
+            if a.code and type_mapping.get(a.label) not in {None, "protein"}:
                 r = pipeline.normalizer.normalize(a.text)
                 iso_counts[r.status] += 1
                 iso_correct += int(r.status == "matched" and r.code == a.code)
@@ -149,7 +154,7 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
         "accuracy_top1": round(norm_correct / norm_evaluable, 4) if norm_evaluable else 0.0,
         "accuracy_on_matched": round(norm_correct / matched, 4) if matched else 0.0,
         "coverage": round(matched / norm_evaluable, 4) if norm_evaluable else 0.0,
-        "terminology": "SNOMED CT (códigos del gold de PharmaCoNER, sin descripciones)",
+        "terminology": f"SNOMED CT (códigos gold de {corpus_name}, sin descripciones)",
         "on_gold_mentions": {
             "mentions": iso_total, "status_counts": dict(iso_counts),
             "accuracy_top1": round(iso_correct / iso_total, 4) if iso_total else 0.0,
@@ -161,13 +166,13 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
     limitations = [
         "El normalizador solo conoce formas vistas en entrenamiento: las menciones "
         "nuevas quedan como not_found (cobertura limitada por diseño).",
-        "PROTEINAS y UNCLEAR no pertenecen a las categorías del esquema 1.0: se evalúan "
-        "con etiqueta nativa pero no se emiten en el JSON.",
         "El baseline de diccionario no usa contexto: no distingue usos no clínicos de una "
         "misma forma ni resuelve abreviaturas ambiguas.",
-        "PharmaCoNER contiene casos clínicos publicados; el rendimiento no generaliza "
+        f"{corpus_name} contiene casos clínicos publicados; el rendimiento no generaliza "
         "necesariamente a historias clínicas reales.",
     ]
+    if "protein" in type_mapping.values():
+        limitations.append("Las entidades protein se extraen, pero no se normalizan y salen con not_applicable.")
     for lab, v in native["per_label"].items():
         if v["support"] < LOW_SUPPORT:
             limitations.append(f"Categoría {lab} con soporte bajo ({v['support']}): métrica inestable.")
@@ -178,11 +183,11 @@ def evaluate(pipeline: Pipeline, docs: list[Document], split: str,
         "run": {
             "date": dt.datetime.now().isoformat(timespec="seconds"),
             "cu03_version": __version__,
-            "corpus": CORPUS_NAME, "corpus_version": CORPUS_VERSION,
+            "corpus": corpus_name, "corpus_version": corpus_version,
             "eval_split": split, "train_splits": train_splits,
             "documents": len(docs), "documents_without_entities": empty_docs,
             "seed": None, "deterministic": True,
-            "pipeline": pipeline.config(), "label_to_type": LABEL_TO_TYPE,
+            "pipeline": pipeline.config(), "label_to_type": type_mapping,
             "schema_version": SCHEMA_VERSION, "dependencies": _deps(),
         },
         "extraction_native_labels": native,
