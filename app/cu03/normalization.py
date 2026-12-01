@@ -10,6 +10,7 @@ Estados (specs/generacion-json.md):
 - matched   : la forma tiene un código dominante (cuota >= `min_agreement`).
 - ambiguous : la forma se ha visto con varios códigos y ninguno domina.
 - not_found : la forma no tiene código en el recurso de referencia.
+- not_applicable : reservado para `protein`, que el orquestador no envía a este normalizador.
 
 Sobre `coding.display`: NO se publica la descripción SNOMED CT (licencia,
 ver README). Se usa la forma superficial más frecuente en el corpus para ese
@@ -28,10 +29,11 @@ from .ner import surface_key
 
 SNOMED_SYSTEM = "SNOMED_CT"
 MATCHED, NOT_FOUND, AMBIGUOUS = "matched", "not_found", "ambiguous"
+NOT_APPLICABLE = "not_applicable"
 
 """
 Representación del resultado del proceso de normalización para una mención individual.
-- status: estado del mapeo (matched, not_found, ambiguous)
+- status: estado del mapeo (matched, not_found, ambiguous, not_applicable)
 - system: sistema de codificación (SNOMED_CT)
 - code: código SNOMED CT correspondiente a la mención (si status == matched)
 - display: texto representativo del código (si status == matched)
@@ -62,7 +64,7 @@ class DictionaryNormalizer:
         self.table: dict[tuple[str, ...], Counter] = {}
         self.display: dict[str, str] = {}
 
-    def fit(self, docs: list[Document]) -> "DictionaryNormalizer":
+    def fit(self, docs: list[Document], labels: set[str] | None = None) -> "DictionaryNormalizer":
         """
         Construimos las tablas de mapeo a partir de las anotaciones que poseen código"""
         # Construimos una tabla de frecuencias de códigos SNOMED CT para cada forma superficial (tupla de tokens en minúsculas).
@@ -70,7 +72,7 @@ class DictionaryNormalizer:
         names: dict[str, Counter] = defaultdict(Counter)
         for doc in docs:
             for a in doc.annotations:
-                if a.code:
+                if a.code and (labels is None or a.label in labels):
                     table[surface_key(a.text)][a.code] += 1
                     names[a.code][a.text] += 1
         self.table = dict(table)

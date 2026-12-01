@@ -31,7 +31,10 @@ def train_docs():
         _doc("syn-4", "Continuó con heparina.", [("heparina", "NORMALIZABLES", "96382006")]),
         # sustancia sin código -> not_found
         _doc("syn-5", "Exposición a disolventes orgánicos.",
-             [("disolventes orgánicos", "NO_NORMALIZABLES", None)]),
+             [("disolventes orgánicos", "NORMALIZABLES", None)]),
+        # etiqueta fuera del flujo principal -> no se emite
+        _doc("syn-6", "Exposición a resina industrial.",
+             [("resina industrial", "NO_NORMALIZABLES", None)]),
     ]
 
 

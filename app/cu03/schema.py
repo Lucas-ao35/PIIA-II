@@ -1,4 +1,4 @@
-"""Contrato JSON canónico (specs/generacion-json.md, schema_version 1.0).
+"""Contrato JSON canónico (specs/generacion-json.md, schema_version 1.1).
 
 Dos niveles de validación:
 1. `JSON_SCHEMA` (Draft 2020-12): estructura, tipos y valores permitidos.
@@ -14,15 +14,15 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-SCHEMA_VERSION = "1.0"
-ENTITY_TYPES = ("disease", "symptom", "drug", "procedure")
-NORMALIZATION_STATUSES = ("matched", "not_found", "ambiguous")
+SCHEMA_VERSION = "1.1"
+ENTITY_TYPES = ("disease", "symptom", "drug", "procedure", "protein")
+NORMALIZATION_STATUSES = ("matched", "not_found", "ambiguous", "not_applicable")
 
 _nullable_str = {"type": ["string", "null"]}
 
 JSON_SCHEMA: dict = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://github.com/cu-03-extraccion-clinica/schema/1.0/document.json",
+    "$id": "https://github.com/cu-03-extraccion-clinica/schema/1.1/document.json",
     "title": "Documento clínico estructurado CU-03",
     "type": "object",
     "required": ["schema_version", "language", "source_text", "entities"],
@@ -98,11 +98,16 @@ def semantic_errors(doc: dict) -> list[str]:
         prev = key
         coding, status = ent.get("coding") or {}, ent.get("normalization_status")
         filled = [coding.get(k) is not None for k in ("system", "code", "display")]
+        if ent.get("type") == "protein":
+            if status != "not_applicable" or any(filled):
+                errors.append(f"entities/{i}: protein exige 'not_applicable' y coding a null")
+        elif status == "not_applicable":
+            errors.append(f"entities/{i}: 'not_applicable' solo se permite para protein")
         # Si el estado es matched, los tres campos de coding deben estar presentes
         if status == "matched" and not all(filled):
             errors.append(f"entities/{i}: 'matched' exige system, code y display")
-        # Si el estado es not_found o ambiguous, los tres campos de coding deben ser null
-        if status in ("not_found", "ambiguous") and any(filled):
+        # Los estados sin código exigen los tres campos de coding a null
+        if status in ("not_found", "ambiguous", "not_applicable") and any(filled):
             errors.append(f"entities/{i}: '{status}' exige coding a null")
     return errors
 

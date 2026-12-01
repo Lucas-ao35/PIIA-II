@@ -42,6 +42,9 @@ def test_no_normaliza_saltos_de_linea(tmp_path):
 
 def test_mapeo_de_etiquetas_documentado():
     assert {t for t in LABEL_TO_TYPE.values() if t} <= set(ENTITY_TYPES)
+    assert LABEL_TO_TYPE["PROTEINAS"] == "protein"
+    assert LABEL_TO_TYPE["NO_NORMALIZABLES"] is None
+    assert LABEL_TO_TYPE["UNCLEAR"] is None
 
 
 def test_pipeline_fallback_sin_corpus(tmp_path):
