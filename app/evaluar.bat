@@ -9,13 +9,23 @@ echo.
 
 where uv >nul 2>nul
 if %errorlevel% equ 0 (
+    echo [1/2] Evaluando PharmaCoNER...
     uv run python scripts\evaluate.py %*
+
+    echo.
+    echo [2/2] Evaluando DISTEMIST...
+    uv run python scripts\evaluate_distemist.py %*
     goto end
 )
 
 where python >nul 2>nul
 if %errorlevel% equ 0 (
+    echo [1/2] Evaluando PharmaCoNER...
     python scripts\evaluate.py %*
+
+    echo.
+    echo [2/2] Evaluando DISTEMIST...
+    python scripts\evaluate_distemist.py %*
     goto end
 )
 
