@@ -1,6 +1,6 @@
 """
 CU-03 PIIA2 — Visualizador Clínico & Dataset Explorer en Streamlit.
-Extracción y estructuración de información clínica en español (PharmaCoNER / SPACCC).
+Extracción y estructuración de información clínica en español (PharmaCoNER / DisTEMIST / SPACCC).
 """
 
 import html
@@ -13,7 +13,12 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from cu03.corpus import LABEL_TO_TYPE, find_data_dir, load_split
+from cu03.corpus import LABEL_TO_TYPE as PHARMA_LABEL_TO_TYPE, find_data_dir, load_split
+from cu03.distemist import (
+    LABEL_TO_TYPE as DISTEMIST_LABEL_TO_TYPE,
+    find_distemist_data_dir,
+    load_distemist_split,
+)
 from cu03.ner import Mention
 from cu03.normalization import NOT_APPLICABLE, NormalizationResult
 from cu03.pipeline import Pipeline
@@ -53,6 +58,11 @@ st.markdown(
         background-color: rgba(14, 165, 233, 0.18);
         color: #0ea5e9;
         border-color: rgba(14, 165, 233, 0.6);
+    }
+    mark.ent-enfermedad {
+        background-color: rgba(244, 63, 94, 0.18);
+        color: #f43f5e;
+        border-color: rgba(244, 63, 94, 0.6);
     }
     mark.ent-unclear {
         background-color: rgba(168, 85, 247, 0.18);
@@ -119,18 +129,23 @@ st.markdown(
 # -----------------------------------------------------------------------------
 # Funciones de carga y parseo de datos (con caché)
 # -----------------------------------------------------------------------------
-def _ann_to_dict(a):
-    if LABEL_TO_TYPE.get(a.label) == "protein":
+def _ann_to_dict(a, label_to_type: dict):
+    if label_to_type.get(a.label) == "protein":
         return {"id": a.id, "label": a.label, "start": a.start, "end": a.end,
                 "text": a.text, "code": None, "norm_status": NOT_APPLICABLE}
     return {"id": a.id, "label": a.label, "start": a.start, "end": a.end, "text": a.text,
             "code": a.code, "norm_status": "matched" if a.code else "not_found"}
 
 
-@st.cache_data(show_spinner="Cargando y parseando corpus PharmaCoNER...")
-def load_dataset(data_dir_str: str):
-    """Carga las tres particiones oficiales con el cargador del pipeline (cu03.corpus)."""
+@st.cache_data(show_spinner="Cargando y parseando corpus clínico...")
+def load_dataset(corpus_key: str, data_dir_str: str):
+    """Carga las particiones oficiales del corpus seleccionado."""
     data_dir = Path(data_dir_str)
+    is_distemist = corpus_key == "distemist"
+    label_to_type = DISTEMIST_LABEL_TO_TYPE if is_distemist else PHARMA_LABEL_TO_TYPE
+    splits = ("train", "test") if is_distemist else ("train", "dev", "test")
+    loader_fn = load_distemist_split if is_distemist else load_split
+
     docs = []
     stats = {
         "by_split": Counter(),
@@ -142,18 +157,19 @@ def load_dataset(data_dir_str: str):
         "repaired": [],
     }
     bg_dir = data_dir / "background-set" / "background"
-    stats["background_docs"] = len(list(bg_dir.glob("*.txt"))) if bg_dir.exists() else 0
+    stats["background_docs"] = len(list(bg_dir.glob("*.txt"))) if (not is_distemist and bg_dir.exists()) else 0
 
-    for split_name in ("train", "dev", "test"):
+    for split_name in splits:
         try:
-            split_docs = load_split(split_name, data_dir)
+            split_docs = loader_fn(split_name, data_dir)
         except FileNotFoundError:
             continue
         for d in split_docs:
-            ents = [_ann_to_dict(a) for a in d.annotations if LABEL_TO_TYPE.get(a.label) is not None]
+            ents = [_ann_to_dict(a, label_to_type) for a in d.annotations if label_to_type.get(a.label) is not None]
             stats["by_split"][split_name] += 1
             stats["entities_per_doc"].append(len(ents))
-            stats["repaired"].extend(f"{d.id} {r}" for r in d.repaired)
+            repaired_list = getattr(d, "repaired", []) or []
+            stats["repaired"].extend(f"{d.id} {r}" for r in repaired_list)
             for ent in ents:
                 stats["by_label"][ent["label"]] += 1
                 stats["terms_by_label"][ent["label"]][ent["text"].lower()] += 1
@@ -172,8 +188,12 @@ def load_dataset(data_dir_str: str):
 
 
 @st.cache_resource(show_spinner="Entrenando el pipeline baseline sobre train...")
-def get_pipeline(data_dir_str: str) -> Pipeline:
-    return Pipeline.from_corpus(("train",), Path(data_dir_str))
+def get_pipeline(corpus_key: str, data_dir_str: str) -> Pipeline:
+    data_dir = Path(data_dir_str)
+    if corpus_key == "distemist":
+        train_docs = load_distemist_split("train", data_dir)
+        return Pipeline.train(train_docs, label_to_type=DISTEMIST_LABEL_TO_TYPE)
+    return Pipeline.from_corpus(("train",), data_dir)
 
 
 def predict_entities(pipe: Pipeline, text: str) -> list:
@@ -210,7 +230,7 @@ def doc_metrics(gold: list, pred: list) -> dict:
 
 
 def summarize_case(entities: list[dict]) -> dict:
-    """Genera un resumen ejecutvo del caso para la UI del visor clínico."""
+    """Genera un resumen ejecutivo del caso para la UI del visor clínico."""
     labels = Counter()
     matched = 0
     ambiguous = 0
@@ -302,36 +322,49 @@ def render_highlighted_text(raw_text: str, entities: list, active_labels: set) -
 
 
 # -----------------------------------------------------------------------------
-# Carga principal de datos
+# Selección de Corpus y Carga principal de datos
 # -----------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent
-DATA_DIR = str(find_data_dir(PROJECT_ROOT))
-docs, stats = load_dataset(DATA_DIR)
 
-if not docs:
-    st.error(
-        f"No se encontraron datos del corpus en `{DATA_DIR}`.\n\n"
-        "Por favor, descarga el dataset ejecutando en tu terminal:\n\n"
-        "```bash\npython scripts/download_datasets.py\n```\n\n"
-        "o si usas `uv`:\n\n"
-        "```bash\nuv run python scripts/download_datasets.py\n```"
-    )
-    st.stop()
-
-pipe = get_pipeline(DATA_DIR)
-
-
-# -----------------------------------------------------------------------------
-# Barra Lateral (Sidebar)
-# -----------------------------------------------------------------------------
 with st.sidebar:
     st.title("CU-03 | PLN clínico")
     st.caption("Extracción de entidades y normalización a SNOMED CT")
     st.markdown("---")
+    selected_corpus_label = st.radio(
+        "Corpus clínico",
+        ["PharmaCoNER (Fármacos / Proteínas)", "DisTEMIST (Enfermedades)"],
+        index=0,
+    )
+    corpus_key = "distemist" if selected_corpus_label.startswith("DisTEMIST") else "pharmaconer"
+    is_distemist = corpus_key == "distemist"
+
+DATA_DIR = str(find_distemist_data_dir(PROJECT_ROOT) if is_distemist else find_data_dir(PROJECT_ROOT))
+docs, stats = load_dataset(corpus_key, DATA_DIR)
+
+if not docs:
+    download_flag = " --dataset distemist" if is_distemist else ""
+    st.error(
+        f"No se encontraron datos del corpus en `{DATA_DIR}`.\n\n"
+        "Por favor, descarga el dataset ejecutando en tu terminal:\n\n"
+        f"```bash\npython scripts/download_datasets.py{download_flag}\n```\n\n"
+        "o si usas `uv`:\n\n"
+        f"```bash\nuv run python scripts/download_datasets.py{download_flag}\n```"
+    )
+    st.stop()
+
+pipe = get_pipeline(corpus_key, DATA_DIR)
+
+
+# -----------------------------------------------------------------------------
+# Resto de la Barra Lateral (Sidebar)
+# -----------------------------------------------------------------------------
+with st.sidebar:
+    st.markdown("---")
 
     # Filtro por Split
-    split_options = ["Todos", "train", "dev", "test"]
-    selected_split = st.selectbox("Partición oficial", split_options, index=2)  # 'dev' por defecto
+    split_options = ["Todos", "train", "test"] if is_distemist else ["Todos", "train", "dev", "test"]
+    default_split_idx = 2  # 'test' en DisTEMIST, 'dev' en PharmaCoNER
+    selected_split = st.selectbox("Partición oficial", split_options, index=default_split_idx)
 
     # Filtro de texto / búsqueda
     search_query = st.text_input("Buscar término o ID", value="")
@@ -347,17 +380,20 @@ with st.sidebar:
     st.write(f"**Casos encontrados:** {len(filtered_docs)} de {len(docs)}")
 
     # Botones de acceso rápido
+    state_key_doc = f"target_doc_id_{corpus_key}"
+    base_doc_id = docs[0]["id"] if is_distemist else "S0004-06142006000700013-1"
+
     col_q1, col_q2 = st.columns(2)
     with col_q1:
         if st.button("Caso base", width="stretch"):
-            st.session_state["target_doc_id"] = "S0004-06142006000700013-1"
+            st.session_state[state_key_doc] = base_doc_id
     with col_q2:
         if st.button("Aleatorio", width="stretch"):
-            st.session_state["target_doc_id"] = random.choice(filtered_docs or docs)["id"]
+            st.session_state[state_key_doc] = random.choice(filtered_docs or docs)["id"]
 
     # Selector de documento
     doc_ids = [d["id"] for d in filtered_docs]
-    default_id = st.session_state.get("target_doc_id", "S0004-06142006000700013-1")
+    default_id = st.session_state.get(state_key_doc, base_doc_id)
     default_idx = doc_ids.index(default_id) if default_id in doc_ids else 0
 
     selected_doc_id = st.selectbox(
@@ -365,7 +401,7 @@ with st.sidebar:
         doc_ids,
         index=default_idx if doc_ids else 0,
     )
-    st.session_state["target_doc_id"] = selected_doc_id
+    st.session_state[state_key_doc] = selected_doc_id
 
     st.markdown("---")
     source = st.radio(
@@ -376,14 +412,18 @@ with st.sidebar:
 
     st.markdown("---")
     st.markdown("##### Categorías a resaltar")
-    highlight_normalizables = st.checkbox("Fármacos (NORMALIZABLES)", value=True)
-    highlight_proteinas = st.checkbox("Proteínas y Genes (PROTEINAS)", value=True)
-
     active_labels = set()
-    if highlight_normalizables:
-        active_labels.add("NORMALIZABLES")
-    if highlight_proteinas:
-        active_labels.add("PROTEINAS")
+    if is_distemist:
+        highlight_enfermedad = st.checkbox("Enfermedades (ENFERMEDAD)", value=True)
+        if highlight_enfermedad:
+            active_labels.add("ENFERMEDAD")
+    else:
+        highlight_normalizables = st.checkbox("Fármacos (NORMALIZABLES)", value=True)
+        highlight_proteinas = st.checkbox("Proteínas y Genes (PROTEINAS)", value=True)
+        if highlight_normalizables:
+            active_labels.add("NORMALIZABLES")
+        if highlight_proteinas:
+            active_labels.add("PROTEINAS")
 
 
 # -----------------------------------------------------------------------------
@@ -438,20 +478,30 @@ with tab_viewer:
     )
 
     # Leyenda visual
-    st.markdown(
-        """
-        <div style="display:flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.8rem; font-size: 0.82rem;">
-            <span>🟢 <strong style="color:#10b981">NORMALIZABLES</strong> (Fármacos mapeables)</span>
-            <span>🔵 <strong style="color:#0ea5e9">PROTEINAS</strong> (sin normalización)</span>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    if is_distemist:
+        st.markdown(
+            """
+            <div style="display:flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.8rem; font-size: 0.82rem;">
+                <span>🔴 <strong style="color:#f43f5e">ENFERMEDAD</strong> (Enfermedades y diagnósticos mapeables)</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <div style="display:flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.8rem; font-size: 0.82rem;">
+                <span>🟢 <strong style="color:#10b981">NORMALIZABLES</strong> (Fármacos mapeables)</span>
+                <span>🔵 <strong style="color:#0ea5e9">PROTEINAS</strong> (sin normalización)</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     if source.startswith("Predicción"):
         if current_doc["split"] == "train":
             st.warning("Este documento pertenece a train: el baseline lo ha visto al entrenar, "
-                       "las métricas están infladas. Usa dev para analizar errores.")
+                       "las métricas están infladas. Usa dev o test para analizar errores.")
         dm = doc_metrics(gold_entities, pred_entities)
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Precisión (doc)", f"{dm['p']:.2f}")
@@ -549,9 +599,13 @@ with tab_viewer:
 with tab_live:
     st.subheader("Procesar un texto clínico")
     st.caption("Usa solo textos sintéticos o de corpus públicos: nunca datos reales de pacientes.")
-    sample = ("Mujer de 63 años en tratamiento con omeprazol y enoxaparina. Se añadió ácido "
-              "acetilsalicílico y se suspendió la heparina. PSA dentro de la normalidad.")
-    live_text = st.text_area("Texto de entrada", value=sample, height=160)
+    if is_distemist:
+        sample = ("Varón de 58 años con antecedentes de diabetes mellitus tipo 2 e hipertensión arterial "
+                  "que acude por dolor torácico y disnea progresiva.")
+    else:
+        sample = ("Mujer de 63 años en tratamiento con omeprazol y enoxaparina. Se añadió ácido "
+                  "acetilsalicílico y se suspendió la heparina. PSA dentro de la normalidad.")
+    live_text = st.text_area("Texto de entrada", value=sample, height=160, key=f"live_text_{corpus_key}")
     if st.button("▶️ Ejecutar pipeline", type="primary"):
         ents = predict_entities(pipe, live_text)
         st.markdown(render_highlighted_text(live_text, ents, active_labels), unsafe_allow_html=True)
@@ -574,8 +628,9 @@ with tab_live:
 # TAB 3: ANALYTICS & ESTADÍSTICAS DEL CORPUS
 # -----------------------------------------------------------------------------
 with tab_analytics:
-    st.subheader("Métricas globales del corpus PharmaCoNER")
-    
+    corpus_title = "DisTEMIST 5.1" if is_distemist else "PharmaCoNER"
+    st.subheader(f"Métricas globales del corpus {corpus_title}")
+
     total_entities = sum(stats["by_label"].values())
     m1, m2, m3, m4 = st.columns(4)
     with m1:
@@ -583,7 +638,7 @@ with tab_analytics:
     with m2:
         st.metric("Total Menciones", f"{total_entities:,}")
     with m3:
-        st.metric("Casos Background", f"{stats['background_docs']:,}")
+        st.metric("Casos Background", f"{stats['background_docs']:,}" if not is_distemist else "N/A")
     with m4:
         st.metric("Densidad Media", f"{round(total_entities / len(docs), 2)} menciones/caso")
 
@@ -636,16 +691,24 @@ with tab_analytics:
     col_terms, col_codes = st.columns(2)
 
     with col_terms:
-        st.markdown("##### Top fármacos más frecuentes (NORMALIZABLES)")
-        top_norm_terms = stats["terms_by_label"]["NORMALIZABLES"].most_common(12)
-        df_top_terms = pd.DataFrame(top_norm_terms, columns=["Fármaco / Sustancia", "Frecuencia"])
+        main_label = "ENFERMEDAD" if is_distemist else "NORMALIZABLES"
+        terms_title = (
+            "##### Top enfermedades más frecuentes (ENFERMEDAD)"
+            if is_distemist
+            else "##### Top fármacos más frecuentes (NORMALIZABLES)"
+        )
+        col_term_name = "Enfermedad / Diagnóstico" if is_distemist else "Fármaco / Sustancia"
+
+        st.markdown(terms_title)
+        top_norm_terms = stats["terms_by_label"][main_label].most_common(12)
+        df_top_terms = pd.DataFrame(top_norm_terms, columns=[col_term_name, "Frecuencia"])
         chart_terms = (
             alt.Chart(df_top_terms)
-            .mark_bar(cornerRadius=5, color="#10b981")
+            .mark_bar(cornerRadius=5, color="#f43f5e" if is_distemist else "#10b981")
             .encode(
                 x=alt.X("Frecuencia:Q", title="Apariciones en el corpus"),
-                y=alt.Y("Fármaco / Sustancia:N", sort="-x"),
-                tooltip=["Fármaco / Sustancia", "Frecuencia"],
+                y=alt.Y(f"{col_term_name}:N", sort="-x"),
+                tooltip=[col_term_name, "Frecuencia"],
             )
             .properties(height=350)
         )
@@ -695,8 +758,8 @@ with tab_about:
         3. **Normalización Terminológica:** Mapeo a identificadores de **SNOMED CT** y **CIE-10-ES**.
         4. **Salida Estructurada Canónica:** Generación y validación de esquemas **JSON** e interoperabilidad con recursos **HL7 FHIR**.
 
-        **Implementado (camino crítico):** cargador BRAT → NER baseline de diccionario → normalización conservadora
+        **Implementado (camino crítico):** cargador BRAT / DisTEMIST TSV → NER baseline de diccionario → normalización conservadora
         a SNOMED CT (`matched` / `ambiguous` / `not_found`) → JSON canónico validado → evaluación
-        (`python scripts/evaluate.py`). FHIR queda como ampliación.
+        (`python scripts/evaluate.py` / `python scripts/evaluate_distemist.py`). FHIR queda como ampliación.
         """
     )

@@ -11,11 +11,13 @@ texto ─▶ cu03.corpus (BRAT) ─▶ cu03.ner ─▶ cu03.normalization ─▶
 ## Puesta en marcha
 
 ```bash
-uv sync --group dev                   # o: pip install -r requirements.txt
-python scripts/download_datasets.py   # descarga PharmaCoNER en data/ (o descargar_datos.bat)
-python -m pytest                      # 48 tests, sin necesidad del corpus (o ejecutar_tests.bat)
-python scripts/evaluate.py            # entrena en train, evalúa en dev (o evaluar.bat)
-streamlit run app.py                  # visualizador (o ejecutar_app.bat)
+uv sync --group dev                                       # o: pip install -r requirements.txt
+python scripts/download_datasets.py                       # descarga PharmaCoNER en data/ (o descargar_datos.bat)
+python scripts/download_datasets.py --dataset distemist   # descarga DisTEMIST en data/
+python -m pytest                                          # 48 tests, sin necesidad del corpus (o ejecutar_tests.bat)
+python scripts/evaluate.py                                # entrena en train, evalúa en dev (o evaluar.bat)
+streamlit run app.py                                      # visualizador (o ejecutar_app.bat)
+python -m streamlit run app.py                            # alternativa si no se encuentra streamlit
 ```
 
 Procesar un texto:
